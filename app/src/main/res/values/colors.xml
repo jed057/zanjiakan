@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 咱家看：Forest Green · Rich / Calm / Sophisticated -->
+    <color name="bg">#0C1B14</color>
+    <color name="surface">#1B3627</color>
+    <color name="ink">#E8C9A0</color>
+    <color name="ink_soft">#9DB3A0</color>
+    <color name="accent">#C29A66</color>
+    <color name="accent_focus">#E8C9A0</color>
+    <color name="border">#264331</color>
+    <color name="focus_bg">#2E4D38</color>
+</resources>

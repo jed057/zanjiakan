@@ -1,0 +1,20 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+cloud/.env
+
+# 调试截图、临时抓包与设计中间产物，不入库
+.workbuddy/
+*.png
+*.jpg
+*.jpeg
+*.miora
+*.html
+.tv_nav.py
+.tv_state*.xml
+.sp_dump.xml
+.cloud_*.json
+.listall_*.json

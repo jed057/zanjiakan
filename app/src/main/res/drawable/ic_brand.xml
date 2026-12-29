@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 「咱家看」徽标：K 字变体 / 树形，五片有机枝叶交汇于一点，香槟米金 + 暖金双色 -->
+    <path android:fillColor="#E8C9A0" android:pathData="M34,27 C46,27 50,38 50,49 L45,52 Z" />
+    <path android:fillColor="#C29A66" android:pathData="M50,49 C54,34 62,27 72,27 L85,27 L55,54 Z" />
+    <path android:fillColor="#E8C9A0" android:pathData="M23,46 C26,41 32,40 36,42 C40,44 43,48 46,52 Z" />
+    <path android:fillColor="#E8C9A0" android:pathData="M50,58 C44,64 38,71 35,80 L52,80 C52,71 51,63 50,58 Z" />
+    <path android:fillColor="#C29A66" android:pathData="M55,54 C70,53 82,61 84,80 Z" />
+    <path android:fillColor="#C29A66" android:pathData="M46,48 L56,52 L54,60 L48,57 Z" />
+</vector>
