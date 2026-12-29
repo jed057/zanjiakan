@@ -47,6 +47,12 @@ class MainActivity : Activity(), Navigator {
             )
         }
         setContentView(container)
+        // Android 14+/targetSdk 36 的返回手势会绕过 onBackPressed()，需注册新版回调才能弹出退出确认窗
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { onBack() }
+        }
         Notice.initChannel(this)
         if (!isTv && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

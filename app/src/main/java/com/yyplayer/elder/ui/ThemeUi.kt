@@ -123,6 +123,13 @@ object ThemeUi {
 
     fun dp(ctx: Context, value: Int): Int = dp(ctx, value.toFloat())
 
+    /** 手机端系统状态栏高度；电视端恒为 0 */
+    fun statusBarHeight(ctx: Context): Int {
+        if (isTv) return 0
+        val res = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (res > 0) ctx.resources.getDimensionPixelSize(res) else 0
+    }
+
     fun sp(ctx: Context, value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, ctx.resources.displayMetrics)
 
@@ -198,10 +205,11 @@ object ThemeUi {
             else intArrayOf(rgb(0x1E3B2B), rgb(0x102219))
         }
 
-    /** 关闭裁剪，避免焦点放大/描边时按钮左右两端被父容器切掉 */
+    /** 关闭裁剪，避免焦点放大时按钮左右两端被父容器切掉；
+     * 竖向 ScrollView 必须保留裁剪，否则滚动内容会溢出到顶栏/底栏之外 */
     fun noClip(v: View): View {
         if (v is ViewGroup) {
-            v.clipChildren = false
+            v.clipChildren = v !is android.widget.ScrollView
             v.clipToPadding = false
             for (i in 0 until v.childCount) noClip(v.getChildAt(i))
         }
@@ -839,9 +847,8 @@ object ThemeUi {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
-            val statusRes = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+            val statusH = statusBarHeight(ctx)
             val navRes = ctx.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            val statusH = if (statusRes > 0) ctx.resources.getDimensionPixelSize(statusRes) else 0
             val navH = if (navRes > 0) ctx.resources.getDimensionPixelSize(navRes) else 0
 
             root.addView(LinearLayout(ctx).apply {
@@ -866,7 +873,7 @@ object ThemeUi {
                 )
             })
 
-            // 内容区直接承载各页的 ScrollView，避免双层嵌套滚动
+            // 内容区统一包一层竖向 ScrollView，触屏上下滑动可浏览整页（各页自身不再嵌套）
             root.addView(FrameLayout(ctx).apply {
                 tag = "main_content"
                 clipChildren = false
@@ -874,7 +881,17 @@ object ThemeUi {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
                 )
-                addView(content)
+                addView(android.widget.ScrollView(ctx).apply {
+                    isFocusable = false
+                    isFillViewport = true
+                    isVerticalScrollBarEnabled = false
+                    clipChildren = false
+                    clipToPadding = false
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    addView(content)
+                })
             })
 
             root.addView(View(ctx).apply {
@@ -916,6 +933,7 @@ object ThemeUi {
                     addView(TextView(ctx).apply {
                         tag = "rail_label"
                         text = label
+                        gravity = Gravity.CENTER
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, microSp(ctx))
                         typeface = typeface(isActive)
                         maxLines = 1

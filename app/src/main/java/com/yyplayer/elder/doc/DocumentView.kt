@@ -136,6 +136,8 @@ class DocumentView(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = overlayBackground()
+        // 手机端让开系统状态栏，避免标题与状态栏文字叠在一起
+        setPadding(0, ThemeUi.statusBarHeight(ctx), 0, 0)
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP
         )

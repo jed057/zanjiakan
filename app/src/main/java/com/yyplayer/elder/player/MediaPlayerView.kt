@@ -77,7 +77,7 @@ class MediaPlayerView(
     private val topBar = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(ThemeUi.pad(ctx, 28f, 12f), ThemeUi.pad(ctx, 24f, 14f),
+        setPadding(ThemeUi.pad(ctx, 28f, 12f), ThemeUi.pad(ctx, 24f, 14f) + ThemeUi.statusBarHeight(ctx),
             ThemeUi.pad(ctx, 28f, 12f), ThemeUi.pad(ctx, 24f, 14f))
         clipChildren = false
         clipToPadding = false
