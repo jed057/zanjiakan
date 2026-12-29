@@ -102,7 +102,7 @@ class MediaPlayerView(
     private val controls = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(ThemeUi.pad(ctx, 40f, 12f), ThemeUi.pad(ctx, 16f, 10f),
-            ThemeUi.pad(ctx, 40f, 12f), ThemeUi.pad(ctx, 28f, 18f))
+            ThemeUi.pad(ctx, 40f, 12f), ThemeUi.pad(ctx, 28f, 18f) + ThemeUi.navBarHeight(ctx))
         clipChildren = false
         clipToPadding = false
         setBackgroundColor(Color.TRANSPARENT) // 容器全透明，不盖住画面
@@ -174,6 +174,7 @@ class MediaPlayerView(
     private var bufferingSince = 0L
     private var startedAt = 0L
     private var controlsVisible = true
+    private var videoAspect = 0f
 
     /** 播放中 6 秒无操作自动收起进度条与按钮，还画面干净 */
     private val hideControlsTask = Runnable { hideControls() }
@@ -198,6 +199,36 @@ class MediaPlayerView(
         controlsVisible = false
         topBar.visibility = View.GONE
         controls.visibility = View.GONE
+    }
+
+    /** 按视频原始宽高比居中适配，横竖屏切换后重新计算，不拉伸画面 */
+    private fun fitVideoSurface() {
+        videoStage.post {
+            val sw = videoStage.width
+            val sh = videoStage.height
+            val aspect = videoAspect
+            if (sw <= 0 || sh <= 0 || aspect <= 0) return@post
+            val (w, h) = if (sw.toFloat() / sh > aspect) {
+                (sh * aspect).toInt().coerceAtLeast(1) to sh
+            } else {
+                sw to (sw / aspect).toInt().coerceAtLeast(1)
+            }
+            surface.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        }
+    }
+
+    /** 手机横竖屏切换：不重建播放器，仅刷新画面比例、控件安全区与标题宽度 */
+    fun onConfigurationChanged() {
+        if (destroyed) return
+        topTitle.maxWidth = if (isTv) ThemeUi.dp(ctx, 760f) else
+            (ctx.resources.displayMetrics.widthPixels - ThemeUi.dp(ctx, 140f)).coerceAtLeast(160)
+        topBar.setPadding(ThemeUi.pad(ctx, 28f, 12f),
+            ThemeUi.pad(ctx, 24f, 14f) + ThemeUi.statusBarHeight(ctx),
+            ThemeUi.pad(ctx, 28f, 12f), ThemeUi.pad(ctx, 24f, 14f))
+        controls.setPadding(ThemeUi.pad(ctx, 40f, 12f), ThemeUi.pad(ctx, 16f, 10f),
+            ThemeUi.pad(ctx, 40f, 12f), ThemeUi.pad(ctx, 28f, 18f) + ThemeUi.navBarHeight(ctx))
+        fitVideoSurface()
+        showControls()
     }
 
     /** MainActivity 转发遥控器按键时唤醒控件 */
@@ -348,6 +379,7 @@ class MediaPlayerView(
 
         seekTrack.onSeek = { ms, done ->
             dragging = !done
+            if (done) showControls() else showControls(false)
             if (done) {
                 player?.let { p ->
                     val d = p.duration.coerceAtLeast(0L)
@@ -530,18 +562,8 @@ class MediaPlayerView(
                         val swap = size.unappliedRotationDegrees == 90 || size.unappliedRotationDegrees == 270
                         val vw = (if (swap) size.height else size.width).toFloat()
                         val vh = (if (swap) size.width else size.height).toFloat()
-                        val aspect = (vw / vh.coerceAtLeast(1f)) * size.pixelWidthHeightRatio
-                        videoStage.post {
-                            val sw = videoStage.width
-                            val sh = videoStage.height
-                            if (sw <= 0 || sh <= 0 || aspect <= 0) return@post
-                            val (w, h) = if (sw.toFloat() / sh > aspect) {
-                                (sh * aspect).toInt().coerceAtLeast(1) to sh
-                            } else {
-                                sw to (sw / aspect).toInt().coerceAtLeast(1)
-                            }
-                            surface.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
-                        }
+                        videoAspect = (vw / vh.coerceAtLeast(1f)) * size.pixelWidthHeightRatio
+                        fitVideoSurface()
                     }
 
                     override fun onPlaybackStateChanged(state: Int) {
@@ -753,8 +775,16 @@ class MediaPlayerView(
             val span = (width - paddingLeft - paddingRight - 2 * r).toFloat().coerceAtLeast(1f)
             val ms = ((event.x - left) / span * max).toLong().coerceIn(0L, max.toLong())
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> { onSeek?.invoke(ms, false); invalidate() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { onSeek?.invoke(ms, true); invalidate() }
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    progress = ms.toInt()
+                    onSeek?.invoke(ms, false)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    progress = ms.toInt()
+                    onSeek?.invoke(ms, true)
+                    invalidate()
+                }
             }
             return true
         }

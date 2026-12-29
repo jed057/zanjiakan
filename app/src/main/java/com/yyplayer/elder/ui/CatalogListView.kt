@@ -80,8 +80,8 @@ class CatalogListView(ctx: Context, private val nav: Navigator, private val cate
                 addView(View(ctx).apply {
                     setBackgroundColor(ThemeUi.rgb(ThemeUi.BORDER))
                     layoutParams = LinearLayout.LayoutParams(1, ThemeUi.dp(ctx, 44)).apply {
-                        leftMargin = ThemeUi.dp(ctx, ThemeUi.SP1)
-                        rightMargin = ThemeUi.dp(ctx, ThemeUi.SP1)
+                        leftMargin = ThemeUi.pad(ctx, ThemeUi.SP1, 6)
+                        rightMargin = ThemeUi.pad(ctx, ThemeUi.SP1, 6)
                         gravity = android.view.Gravity.CENTER_VERTICAL
                     }
                 })

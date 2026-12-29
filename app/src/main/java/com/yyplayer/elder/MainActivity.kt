@@ -33,6 +33,7 @@ class MainActivity : Activity(), Navigator {
     private var confirmDialogOpen = false
     private var isTv = false
     private var pageTag = ""
+    private var lastNav: () -> Unit = {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,12 +106,22 @@ class MainActivity : Activity(), Navigator {
         docView?.destroy(); docView = null
     }
 
-    override fun showHome() { pageTag = "home"; replace(Pages.home(this, this)) }
-    override fun showOAuth() { pageTag = "oauth"; replace(Pages.oauth(this, this)) }
-    override fun showSettings() { pageTag = "settings"; replace(Pages.settings(this, this)) }
-    override fun showAbout() { pageTag = "about"; replace(Pages.about(this, this)) }
-    override fun showFeed(category: String) { pageTag = "feed"; replace(CatalogListView(this, this, category).view) }
-    override fun showList(category: String) { pageTag = "list"; replace(FileListView(this, this, category).view) }
+    /** 横竖屏切换时重建当前页面，播放器与阅读器则原位自适应、不中断 */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        when (pageTag) {
+            "player" -> playerView?.onConfigurationChanged()
+            "doc" -> docView?.onConfigurationChanged()
+            else -> lastNav()
+        }
+    }
+
+    override fun showHome() { pageTag = "home"; lastNav = { showHome() }; replace(Pages.home(this, this)) }
+    override fun showOAuth() { pageTag = "oauth"; lastNav = { showOAuth() }; replace(Pages.oauth(this, this)) }
+    override fun showSettings() { pageTag = "settings"; lastNav = { showSettings() }; replace(Pages.settings(this, this)) }
+    override fun showAbout() { pageTag = "about"; lastNav = { showAbout() }; replace(Pages.about(this, this)) }
+    override fun showFeed(category: String) { pageTag = "feed"; lastNav = { showFeed(category) }; replace(CatalogListView(this, this, category).view) }
+    override fun showList(category: String) { pageTag = "list"; lastNav = { showList(category) }; replace(FileListView(this, this, category).view) }
 
     override fun showPlayer(file: BaiduFile) {
         val v = MediaPlayerView(this, this, file, isTv)

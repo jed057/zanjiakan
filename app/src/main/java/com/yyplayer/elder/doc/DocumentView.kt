@@ -129,6 +129,7 @@ class DocumentView(
     private var lastRepeatAt = 0L
     private var destroyed = false
     private var controlsVisible = true
+    private var pendingScrollFraction: Float? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideControlsTask = Runnable { hideControls() }
 
@@ -147,6 +148,7 @@ class DocumentView(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = overlayBackground()
+        if (!ThemeUi.isTv) setPadding(0, 0, 0, ThemeUi.navBarHeight(ctx))
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
         )
@@ -522,6 +524,8 @@ class DocumentView(
         pdfCanvas = pv
         stage.removeAllViews()
         stage.addView(pv)
+        pendingScrollFraction?.let { f -> pv.post { pv.setScrollFraction(f) } }
+        pendingScrollFraction = null
         ThemeUi.focus(pv)
     }
 
@@ -546,6 +550,16 @@ class DocumentView(
         stage.removeAllViews()
         stage.addView(sv)
         ThemeUi.focus(sv)
+    }
+
+    /** 手机横竖屏切换：保留页码、字大小与阅读位置，按新屏宽重排 */
+    fun onConfigurationChanged() {
+        if (destroyed) return
+        topOverlay.setPadding(0, ThemeUi.statusBarHeight(ctx), 0, 0)
+        bottomOverlay.setPadding(0, 0, 0, ThemeUi.navBarHeight(ctx))
+        pdfCanvas?.let { pendingScrollFraction = it.scrollFraction() }
+        root.post { renderCurrent() }
+        showControls()
     }
 
     fun confirmExit() {
@@ -610,6 +624,17 @@ class DocumentView(
             offsetY = next
             invalidate()
             return true
+        }
+
+        fun scrollFraction(): Float {
+            val minY = minOf(0f, height - drawSize().second)
+            return if (minY < -2f) (offsetY / minY).coerceIn(0f, 1f) else 0f
+        }
+
+        fun setScrollFraction(f: Float) {
+            val minY = minOf(0f, height - drawSize().second)
+            offsetY = minY * f.coerceIn(0f, 1f)
+            invalidate()
         }
 
         fun canPanHorizontally(): Boolean = drawSize().first > width + 2f

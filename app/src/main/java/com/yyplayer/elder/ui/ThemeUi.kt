@@ -130,6 +130,13 @@ object ThemeUi {
         return if (res > 0) ctx.resources.getDimensionPixelSize(res) else 0
     }
 
+    /** 手机端系统导航栏/手势区高度；电视端恒为 0 */
+    fun navBarHeight(ctx: Context): Int {
+        if (isTv) return 0
+        val res = ctx.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (res > 0) ctx.resources.getDimensionPixelSize(res) else 0
+    }
+
     fun sp(ctx: Context, value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, ctx.resources.displayMetrics)
 
@@ -596,11 +603,11 @@ object ThemeUi {
                     setTextColor(rgb(if (!on) INK_SUB else if (subtle) CHAMPAGNE else INK_ON_PAPER))
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, smallSp(ctx))
                     typeface = typeface(on)
-                    setPadding(dp(ctx, SP3), dp(ctx, SP1), dp(ctx, SP3), dp(ctx, SP1))
+                    setPadding(pad(ctx, SP3, SP2), dp(ctx, SP1), pad(ctx, SP3, SP2), dp(ctx, SP1))
                     minimumHeight = dp(ctx, 64f)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { rightMargin = dp(ctx, SP1) }
+                    ).apply { rightMargin = pad(ctx, SP1, 6) }
                     background = pillDrawable(ctx, on, subtle)
                     isFocusable = true
                     isClickable = true
@@ -848,8 +855,7 @@ object ThemeUi {
                 )
             }
             val statusH = statusBarHeight(ctx)
-            val navRes = ctx.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            val navH = if (navRes > 0) ctx.resources.getDimensionPixelSize(navRes) else 0
+            val navH = navBarHeight(ctx)
 
             root.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
