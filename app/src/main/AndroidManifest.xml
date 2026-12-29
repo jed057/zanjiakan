@@ -33,7 +33,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- 回调为 HTTPS 云函数地址，由手机浏览器完成授权后电视自动轮询取凭证 -->
         </activity>
+
+        <activity
+            android:name=".oauth.OAuthWebViewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
     </application>
 </manifest>

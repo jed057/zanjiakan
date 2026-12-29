@@ -19,8 +19,10 @@ android {
         // 公开凭证：AppKey 可进 APK；SecretKey 绝不进 APK，只存云函数环境变量
         buildConfigField("String", "BAIDU_APP_ID", "\"125142362\"")
         buildConfigField("String", "BAIDU_APP_KEY", "\"123raE0mwKC4B2Fh1zIA3h6baTqDMjyO\"")
-        buildConfigField("String", "BAIDU_REDIRECT_URI", "\"https://jd-env-1-d2gji8shned0b13a5.service.tcloudbase.com/yyplayer-oauth\"")
+        // 固定为 localhost 占位回调：App 内 WebView 拦截取 code，与云环境彻底解耦
+        buildConfigField("String", "BAIDU_REDIRECT_URI", "\"http://localhost/oauth/baidu\"")
         buildConfigField("String", "BAIDU_APP_NAME", "\"YYPlayer\"")
+        // 仅作 code 兑换与凭证同步的连接服务入口，不再是百度 OAuth 回调地址
         buildConfigField(
             "String", "OAUTH_ENDPOINT",
             "\"https://jd-env-1-d2gji8shned0b13a5.service.tcloudbase.com/yyplayer-oauth\""

@@ -14,6 +14,7 @@ import com.yyplayer.elder.data.Store
 import com.yyplayer.elder.data.friendlyMessage
 import com.yyplayer.elder.doc.DocumentView
 import com.yyplayer.elder.oauth.OAuth
+import com.yyplayer.elder.oauth.OAuthWebViewActivity
 import com.yyplayer.elder.player.MediaPlayerView
 import com.yyplayer.elder.ui.CatalogListView
 import com.yyplayer.elder.ui.FileListView
@@ -66,6 +67,11 @@ class MainActivity : Activity(), Navigator {
 
     override fun onResume() {
         super.onResume()
+        if (OAuthWebViewActivity.consumeSuccess()) {
+            showHome()
+            return
+        }
+        OAuthWebViewActivity.consumeError()?.let { ThemeUi.message(this, it) }
         if (!Store.accessToken.isNullOrBlank()) {
             val slot = currentView?.findViewWithTag<LinearLayout>("notice_slot")
             if (slot != null) Pages.checkNotice(this, this, slot, true)

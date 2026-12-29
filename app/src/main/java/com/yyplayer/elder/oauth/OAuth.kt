@@ -59,6 +59,17 @@ object OAuth {
         )
     }
 
+    /** 手机内嵌 WebView 拦截 localhost 回调取到 code 后，提交连接服务换 token 并同步给电视 */
+    fun submitCode(code: String): TokenResult {
+        val body = JSONObject().apply {
+            put("action", "exchange")
+            put("code", code)
+            put("redirect_uri", BuildConfig.BAIDU_REDIRECT_URI)
+            put("state", "yyplayer")
+        }
+        return postToTokenService(body)
+    }
+
     /** 通过极薄云函数换 token；SecretKey 只在云端 */
     fun exchangeCode(code: String): TokenResult {
         val body = JSONObject().apply {
@@ -122,7 +133,8 @@ object OAuth {
             accessToken = token,
             refreshToken = j.optString("refresh_token", "").ifBlank { null },
             expiresAt = System.currentTimeMillis() + expires * 1000L,
-            authorizedPaths = paths
+            authorizedPaths = paths,
+            updatedAt = j.optLong("updatedAt", 0L)
         )
     }
 

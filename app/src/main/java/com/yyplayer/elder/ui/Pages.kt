@@ -17,6 +17,7 @@ import com.yyplayer.elder.data.Notice
 import com.yyplayer.elder.data.ContentItem
 import com.yyplayer.elder.data.Store
 import com.yyplayer.elder.oauth.OAuth
+import com.yyplayer.elder.oauth.OAuthWebViewActivity
 
 interface Navigator {
     fun showHome()
@@ -142,24 +143,23 @@ object Pages {
     fun oauth(ctx: Context, nav: Navigator): View {
         val box = ThemeUi.pageContent(ctx)
         box.addView(ThemeUi.header(ctx, "连接百度网盘", "只需设置一次，以后打开就能看"))
+
+        if (!ThemeUi.isTv) {
+            box.addView(ThemeUi.section(ctx, "怎么连", "手机上点几下就好"))
+            box.addView(ThemeUi.info(ctx, "第 1 步：点下面按钮，登录爸妈的百度账号"))
+            box.addView(ThemeUi.info(ctx, "第 2 步：勾选放视频和文件的文件夹，点同意"))
+            box.addView(ThemeUi.info(ctx, "第 3 步：自动连上，电视也会同步看到内容"))
+            box.addView(ThemeUi.cta(ctx, "连接百度网盘", {
+                ctx.startActivity(Intent(ctx, OAuthWebViewActivity::class.java))
+            }))
+            box.addView(ThemeUi.card(ctx, "返回首页", "", "back", { nav.showHome() }, ThemeUi.BRAND_SOFT))
+            return ThemeUi.shell(ctx, nav, "home", box)
+        }
+
         box.addView(ThemeUi.section(ctx, "怎么连", "电视不用打字"))
-        box.addView(ThemeUi.info(ctx, "第 1 步：点下面按钮，复制授权网址发到手机"))
-        box.addView(ThemeUi.info(ctx, "第 2 步：手机上登录网盘，勾选放视频和文件的文件夹，点同意"))
+        box.addView(ThemeUi.info(ctx, "第 1 步：在手机上打开「咱家看」App"))
+        box.addView(ThemeUi.info(ctx, "第 2 步：点「连接百度网盘」，登录网盘并勾选文件夹"))
         box.addView(ThemeUi.info(ctx, "第 3 步：电视会自动连上，不用填任何码"))
-
-        box.addView(ThemeUi.cta(ctx, "复制授权网址（发到手机打开）", {
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("百度授权网址", OAuth.authorizeUrl()))
-            ThemeUi.message(ctx, "网址已复制，发到手机微信里点开，登录网盘并选好文件夹，点同意后电视会自动连上。")
-        }))
-
-        box.addView(ThemeUi.card(ctx, "打开百度授权页", "如果这台设备有浏览器", "open", {
-            try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OAuth.authorizeUrl())))
-            } catch (_: Exception) {
-                ThemeUi.message(ctx, "这台设备没有浏览器，请用手机打开刚才复制的授权网址。")
-            }
-        }, ThemeUi.BRAND_SOFT))
 
         val waitView = ThemeUi.info(ctx, "正在等待手机完成授权…")
         waitView.setTextColor(ThemeUi.rgb(ThemeUi.INK))

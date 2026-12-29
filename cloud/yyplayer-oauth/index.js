@@ -1,20 +1,25 @@
 /**
  * 咱家看 极薄连接服务（仅换 token 与同步「新内容提醒」，不碰任何媒体字节）
  *
- * 百度开放平台要求回调地址以 http(s):// 开头，故本函数 HTTP 地址同时充当：
- *   1) 授权回调页：GET /yyplayer-oauth?code=...&state=yyplayer
- *      → 服务端用 SecretKey 换取 token 并暂存数据库，返回大字成功页
+ * 回调地址与云环境彻底解耦：App 内嵌 WebView 拦截 http://localhost/oauth/baidu 取 code，
+ * 再通过 POST { action:'exchange', code, redirect_uri } 交给本函数用 SecretKey 换 token；
+ * 本函数虽然在云上，却不充当百度回调页，迁移云环境无需改百度后台的回调地址。
+ *
+ * 接口：
+ *   1) 换票存库：POST { action:'exchange', code, redirect_uri:'http://localhost/oauth/baidu' }
+ *      → 换取 token 并写入数据库，手机与电视各自取用
  *   2) 电视轮询接口：POST { action:'poll', since:<ms> }
  *      → 手机授权成功后电视自动拿到 token，父母无需输入授权码
  *   3) 新内容提醒：POST { action:'notice_get'|'notice_push'|'scan' }
  *      → 百度网盘无文件变更推送，用「低频云端扫描 + 子女一键通知 + 爸妈端拉取」实现
- *   4) 兼容直接换票：POST { grant_type:'authorization_code'|'refresh_token', ... }
+ *   4) 兼容旧回调：GET /yyplayer-oauth?code=... 与 POST { grant_type:... }
  *
  * 环境变量（只在云端配置，绝不写入 APK）：
  *   BAIDU_CLIENT_ID     应用 AppKey
  *   BAIDU_CLIENT_SECRET 应用 SecretKey
- *   BAIDU_REDIRECT_URI  百度开放平台登记的 HTTPS 回调地址
+ *   BAIDU_REDIRECT_URI  旧版 HTTPS 回调地址（仅兼容过渡，不作为新流程必需）
  */
+const LOCAL_REDIRECT_URI = 'http://localhost/oauth/baidu';
 const REDIRECT_URI = process.env.BAIDU_REDIRECT_URI ||
   'https://jd-env-1-d2gji8shned0b13a5.service.tcloudbase.com/yyplayer-oauth';
 const CLIENT_ID = process.env.BAIDU_CLIENT_ID || '';
@@ -74,8 +79,9 @@ async function writeDoc(id, value) {
   await db.collection(AUTH_COL).doc(id).set(value);
 }
 
-/** 调用百度 code2token，失败回退旧端点 */
-async function exchangeCode(code) {
+/** 调用百度 code2token，失败回退旧端点；redirect_uri 必须与取 code 时一致 */
+async function exchangeCode(code, redirectUri) {
+  const ru = redirectUri || LOCAL_REDIRECT_URI;
   const ct = await fetch('https://pan.baidu.com/xpan/oauth/code2token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -83,7 +89,7 @@ async function exchangeCode(code) {
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
       code,
-      redirect_uri: REDIRECT_URI
+      redirect_uri: ru
     })
   });
   const j = await ct.json();
@@ -101,7 +107,7 @@ async function exchangeCode(code) {
     client_id: CLIENT_ID,
     client_secret: CLIENT_SECRET,
     code,
-    redirect_uri: REDIRECT_URI
+    redirect_uri: ru
   });
   const legacy = await fetch('https://openapi.baidu.com/oauth/2.0/token?' + qs, { method: 'POST' });
   const lj = await legacy.json();
@@ -327,11 +333,11 @@ async function scanForNewContent() {
 exports.main = async (event) => {
   const { method, query, data, raw } = normalizeEvent(event);
 
-  // ① 百度授权回调（手机浏览器 GET）
+  // ① 兼容旧版百度授权回调（手机浏览器 GET）
   if (method === 'GET' && query.code) {
     if (!CLIENT_ID || !CLIENT_SECRET) return fail('CONFIG_MISSING', '云端尚未配置百度应用凭证');
     try {
-      const token = await exchangeCode(String(query.code).trim());
+      const token = await exchangeCode(String(query.code).trim(), REDIRECT_URI);
       const updatedAt = Date.now();
       if (db) {
         await db.collection(AUTH_COL).doc(AUTH_DOC).set({
@@ -346,7 +352,30 @@ exports.main = async (event) => {
     }
   }
 
-  // ② 电视轮询：手机授权成功后自动取走凭证
+  // ② App 内嵌 WebView 提交授权码：回调地址固定 localhost，与云环境无关
+  if (data.action === 'exchange') {
+    if (!CLIENT_ID || !CLIENT_SECRET) return fail('CONFIG_MISSING', '云端尚未配置百度应用凭证');
+    const code = String(data.code || '').trim();
+    if (!code) return fail('PARAM', '缺少授权码');
+    const ru = String(data.redirect_uri || LOCAL_REDIRECT_URI).trim();
+    if (ru !== LOCAL_REDIRECT_URI && ru !== REDIRECT_URI) return fail('PARAM', '回调地址不在白名单');
+    try {
+      const token = await exchangeCode(code, ru);
+      const updatedAt = Date.now();
+      if (db) {
+        await db.collection(AUTH_COL).doc(AUTH_DOC).set({
+          ...token,
+          updatedAt,
+          state: String(data.state || '')
+        });
+      }
+      return ok({ ...token, updatedAt });
+    } catch (e) {
+      return fail('UPSTREAM_ERROR', `百度返回：${e.message}`);
+    }
+  }
+
+  // ③ 电视轮询：手机授权成功后自动取走凭证
   if (data.action === 'poll') {
     if (!db) return fail('DB_MISSING', '云端存储未就绪');
     try {
@@ -368,7 +397,7 @@ exports.main = async (event) => {
     }
   }
 
-  // ③ 爸妈端拉取新内容提醒
+  // ④ 爸妈端拉取新内容提醒
   if (data.action === 'notice_get') {
     if (!db) return ok({ seq: 0, notice: null });
     try {
@@ -386,7 +415,7 @@ exports.main = async (event) => {
     }
   }
 
-  // ④ 子女一键通知爸妈（不调用百度 API，不受限流影响）
+  // ⑤ 子女一键通知爸妈（不调用百度 API，不受限流影响）
   if (data.action === 'notice_push') {
     if (!db) return fail('DB_MISSING', '云端存储未就绪');
     try {
@@ -416,7 +445,7 @@ exports.main = async (event) => {
     }
   }
 
-  // ⑤ 定时扫描 / 手动扫描（GET ?scan=1 或 timer 触发器）
+  // ⑥ 定时扫描 / 手动扫描（GET ?scan=1 或 timer 触发器）
   const isTimer = String(raw.Type || '').toLowerCase() === 'timer' ||
     Boolean(raw.TriggerName || raw.triggerName);
   if (data.action === 'scan' || isTimer || query.scan === '1') {
@@ -427,7 +456,7 @@ exports.main = async (event) => {
     }
   }
 
-  // ⑥ 兼容直接换票
+  // ⑦ 兼容直接换票
   if (!CLIENT_ID || !CLIENT_SECRET) {
     return fail('CONFIG_MISSING', '云端尚未配置百度应用凭证');
   }
@@ -435,8 +464,10 @@ exports.main = async (event) => {
   if (grantType === 'authorization_code') {
     const code = String(data.code || '').trim();
     if (!code) return fail('PARAM', '缺少授权码');
+    const ru = String(data.redirect_uri || LOCAL_REDIRECT_URI).trim();
+    if (ru !== LOCAL_REDIRECT_URI && ru !== REDIRECT_URI) return fail('PARAM', '回调地址不在白名单');
     try {
-      return ok(await exchangeCode(code));
+      return ok(await exchangeCode(code, ru));
     } catch (e) {
       return fail('UPSTREAM_ERROR', `百度返回：${e.message}`);
     }
