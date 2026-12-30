@@ -124,7 +124,7 @@ object Pages {
                 {
                     Notice.dismiss(item)
                     slot.removeAllViews()
-                    nav.showFeed(item.category)
+                    openNoticeTarget(nav, item)
                 },
                 {
                     Notice.dismiss(item)
@@ -132,6 +132,25 @@ object Pages {
                 }))
         }) {
             if (slot.isAttachedToWindow) nav.showHome()
+        }
+    }
+
+    /** 提醒带 path 时，爸妈点一下直接打开对应内容，不用翻目录 */
+    private fun openNoticeTarget(nav: Navigator, item: Notice.Item) {
+        if (item.path.isBlank()) {
+            nav.showFeed(item.category)
+            return
+        }
+        val entry = Catalog.load().firstOrNull { it.path == item.path }
+        val file = BaiduFile(
+            entry?.fsId ?: Store.getFsId(item.path), item.path,
+            item.path.substringAfterLast('/'), entry?.size ?: 0L, false, 0,
+            entry?.mtime ?: 0L, entry?.contentDate ?: 0L
+        )
+        when (file.kind) {
+            FileKind.DOCUMENT, FileKind.LEGACY_DOC -> nav.showDoc(file)
+            FileKind.VIDEO, FileKind.AUDIO -> nav.showPlayer(file)
+            else -> nav.showFeed(item.category)
         }
     }
 
@@ -300,6 +319,49 @@ object Pages {
                 .setNegativeButton("取消", null)
                 .show()
         }))
+
+        box.addView(ThemeUi.cta(ctx, "把某个内容直接发给爸妈", {
+            val files = Catalog.load().filter {
+                it.isPlayable || it.kind == FileKind.DOCUMENT || it.kind == FileKind.LEGACY_DOC
+            }
+            if (files.isEmpty()) {
+                ThemeUi.message(ctx, "目录里还没有可选内容，先刷新一下网盘目录")
+            } else {
+                val chosen = files.take(60)
+                android.app.AlertDialog.Builder(ctx)
+                    .setTitle("选一个要发给爸妈的内容")
+                    .setItems(chosen.map { it.name }.toTypedArray()) { _: DialogInterface, which: Int ->
+                        val f = chosen[which]
+                        val input = EditText(ctx).apply {
+                            hint = "给爸妈留句话（可不填）"
+                            textSize = ThemeUi.bodySp(ctx)
+                            setTextColor(ThemeUi.rgb(ThemeUi.INK))
+                            setHintTextColor(ThemeUi.rgb(ThemeUi.INK_MUTED))
+                            minHeight = ThemeUi.dp(ctx, 72f)
+                        }
+                        android.app.AlertDialog.Builder(ctx)
+                            .setTitle("发给爸妈：${f.name}")
+                            .setView(input)
+                            .setPositiveButton("发送直达提醒") { _: DialogInterface, _: Int ->
+                                val note = input.text.toString().trim()
+                                val cat = when {
+                                    f.isVideo -> "video"
+                                    f.isAudio -> "audio"
+                                    else -> "doc"
+                                }
+                                val dlg = ThemeUi.busyDialog(ctx, "正在发给爸妈…")
+                                Notice.pushAsync(note, cat, f.path) { ok, msg ->
+                                    dlg.dismiss()
+                                    ThemeUi.message(ctx, msg, if (ok) "已发送" else "没送达")
+                                }
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }, "爸妈点开提醒，直接播放或阅读"))
 
         box.addView(ThemeUi.section(ctx, "版本"))
         box.addView(ThemeUi.info(ctx, "版本 ${BuildConfig.VERSION_NAME} ｜ 仅支持授权目录内的内容"))

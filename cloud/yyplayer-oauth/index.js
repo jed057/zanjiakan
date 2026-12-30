@@ -10,8 +10,11 @@
  *      → 换取 token 并写入数据库，手机与电视各自取用
  *   2) 电视轮询接口：POST { action:'poll', since:<ms> }
  *      → 手机授权成功后电视自动拿到 token，父母无需输入授权码
- *   3) 新内容提醒：POST { action:'notice_get'|'notice_push'|'scan' }
- *      → 百度网盘无文件变更推送，用「低频云端扫描 + 子女一键通知 + 爸妈端拉取」实现
+ *   3) 统一凭证与续期：POST { action:'ensure' }
+ *      → 新设备免授权直接取云端凭证；快过期时由云端单一写者刷新并回写 latest
+ *   4) 新内容提醒：POST { action:'notice_get'|'notice_push'|'scan' }
+ *      → 百度网盘无文件变更推送，用「低频云端扫描 + 子女一键通知 + 爸妈端拉取」实现；
+ *        notice_push 可带 path，爸妈点开提醒直达播放/阅读
  *   4) 兼容旧回调：GET /yyplayer-oauth?code=... 与 POST { grant_type:... }
  *
  * 环境变量（只在云端配置，绝不写入 APK）：
@@ -28,6 +31,8 @@ const AUTH_COL = 'col_yyplayer_auth';
 const AUTH_DOC = 'latest';
 const NOTICE_DOC = 'notice';
 const SCAN_INTERVAL = 45 * 60 * 1000; // 45 分钟至少间隔一次，保护未审核应用的 API 配额
+const REFRESH_AHEAD = 7 * 24 * 60 * 60 * 1000; // 距过期不足 7 天时由云端统一续期
+const REFRESH_COOLDOWN = 5 * 60 * 1000; // 5 分钟内不重复刷新，保护单次有效的 refresh_token
 const MEDIA_EXT = /\.(mp4|m4v|mov|mkv|avi|rmvb|rm|flv|f4v|webm|ts|m2ts|mts|wmv|mpg|mpeg|3gp|vob|m3u8|mp3|m4a|m4b|aac|flac|wav|ogg|opus|wma|amr|aiff|ape|pdf|doc|docx)$/i;
 
 let db = null;
@@ -157,6 +162,56 @@ async function refreshAccessToken(rt) {
   throw new Error(lj.error || lj.errno || j.error || j.errno || '请重新授权');
 }
 
+/**
+ * 云端单一写者刷新凭证：refresh_token 单次有效，所有设备只读 latest，
+ * 由本函数统一刷新并回写，避免多设备各自刷新导致彼此的 refresh_token 作废。
+ */
+async function refreshAuthIfNeeded(force) {
+  if (!db) throw new Error('DB_MISSING');
+  const auth = await readDoc(AUTH_DOC);
+  if (!auth || !auth.access_token || !auth.refresh_token) return auth;
+  const now = Date.now();
+  const exp = Number(auth.expires_at || 0);
+  if (!force && exp > now + REFRESH_AHEAD) return auth;
+  if (now - Number(auth.refreshedAt || 0) < REFRESH_COOLDOWN) return auth;
+
+  let fresh;
+  try {
+    fresh = await refreshAccessToken(auth.refresh_token);
+  } catch (e) {
+    // 刷新失败仍返回现有凭证；到期后客户端会提示重新连接
+    return auth;
+  }
+  const updatedAt = Date.now();
+  const patch = {
+    access_token: fresh.access_token,
+    refresh_token: fresh.refresh_token || auth.refresh_token,
+    expires_in: fresh.expires_in || 2592000,
+    expires_at: updatedAt + (fresh.expires_in || 2592000) * 1000,
+    refreshedAt: updatedAt,
+    updatedAt
+  };
+  try {
+    const r = await db.collection(AUTH_COL).where({
+      _id: AUTH_DOC,
+      refresh_token: auth.refresh_token
+    }).update({ data: patch });
+    const updated = Number((r && (r.updated !== undefined ? r.updated :
+      (r.stats && r.stats.updated))) || 0);
+    if (updated > 0) return { ...auth, ...patch };
+  } catch (_) { }
+  // 已被其他实例刷新，回读最新凭证
+  return (await readDoc(AUTH_DOC)) || { ...auth, ...patch };
+}
+
+function isAuthorizedPath(auth, path) {
+  if (!path || !auth || !Array.isArray(auth.authorized_paths)) return false;
+  return auth.authorized_paths.some(root => {
+    const r = String(root || '').trim().replace(/\/+$/, '');
+    return r && (path === r || path.startsWith(r + '/'));
+  });
+}
+
 function visibleRoots(authorizedPaths) {
   const all = (authorizedPaths || []).map(p => String(p || '').trim().replace(/\/+$/, ''))
     .filter(p => p && p !== '/' && p !== '/apps/YYPlayer');
@@ -235,6 +290,7 @@ function contentDateMs(f) {
 /** 低频扫描授权目录：每个根目录一次递归调用，发现新增媒体/文档写提醒并累积扁平索引 */
 async function scanForNewContent() {
   if (!db) return fail('DB_MISSING', '云端存储未就绪');
+  await refreshAuthIfNeeded(false); // 定时保活：快过期时统一续期并回写 latest
   const auth = await readDoc(AUTH_DOC);
   const roots = visibleRoots(auth && auth.authorized_paths);
   if (!auth || !auth.access_token || roots.length === 0) return ok({ skipped: 'no_auth' });
@@ -255,8 +311,10 @@ async function scanForNewContent() {
       calls++;
       if (Number(j.errno) === 3 || Number(j.errno) === 401 || Number(j.errno) === 31064) {
         try {
-          const fresh = await refreshAccessToken(auth.refresh_token);
-          token = fresh.access_token;
+          await refreshAuthIfNeeded(true);
+          const freshAuth = await readDoc(AUTH_DOC);
+          if (!freshAuth || !freshAuth.access_token) return ok({ skipped: 'token_expired' });
+          token = freshAuth.access_token;
           j = await listAllRecursive(token, root, start);
           calls++;
         } catch (_) {
@@ -342,6 +400,8 @@ exports.main = async (event) => {
       if (db) {
         await db.collection(AUTH_COL).doc(AUTH_DOC).set({
           ...token,
+          expires_at: updatedAt + (token.expires_in || 2592000) * 1000,
+          refreshedAt: 0,
           updatedAt,
           state: String(query.state || '')
         });
@@ -365,6 +425,8 @@ exports.main = async (event) => {
       if (db) {
         await db.collection(AUTH_COL).doc(AUTH_DOC).set({
           ...token,
+          expires_at: updatedAt + (token.expires_in || 2592000) * 1000,
+          refreshedAt: 0,
           updatedAt,
           state: String(data.state || '')
         });
@@ -397,6 +459,26 @@ exports.main = async (event) => {
     }
   }
 
+  // ③-b 统一凭证获取/续期：新设备首次启动免授权、快过期时云端单一写者刷新
+  if (data.action === 'ensure') {
+    if (!db) return fail('DB_MISSING', '云端存储未就绪');
+    try {
+      const doc = await refreshAuthIfNeeded(Boolean(data.force));
+      if (!doc || !doc.access_token) return ok({ pending: true });
+      return ok({
+        pending: false,
+        access_token: doc.access_token,
+        refresh_token: doc.refresh_token,
+        expires_in: doc.expires_in,
+        expires_at: doc.expires_at,
+        authorized_paths: doc.authorized_paths || [],
+        updatedAt: doc.updatedAt
+      });
+    } catch (e) {
+      return fail('DB_ERROR', String(e && e.message || e));
+    }
+  }
+
   // ④ 爸妈端拉取新内容提醒
   if (data.action === 'notice_get') {
     if (!db) return ok({ seq: 0, notice: null });
@@ -415,20 +497,29 @@ exports.main = async (event) => {
     }
   }
 
-  // ⑤ 子女一键通知爸妈（不调用百度 API，不受限流影响）
+  // ⑤ 子女一键通知爸妈（可带内容路径，爸妈点开直达播放/阅读；不调用百度 API，不受限流影响）
   if (data.action === 'notice_push') {
     if (!db) return fail('DB_MISSING', '云端存储未就绪');
     try {
+      const path = String(data.path || '').trim();
+      if (path) {
+        const auth = await readDoc(AUTH_DOC);
+        if (!isAuthorizedPath(auth, path)) return fail('PARAM', '内容不在授权目录内');
+      }
       const prev = await readDoc(NOTICE_DOC) || {};
       const seq = Number(prev.seq || 0) + 1;
-      const category = ['video', 'audio', 'doc', 'all'].includes(data.category) ? data.category : 'all';
-      const note = String(data.note || '').trim().slice(0, 120) || '孩子刚放了新内容，打开就能看';
-      const title = String(data.title || '').trim().slice(0, 60) || '孩子放了新内容';
+      const fallbackCategory = path ? categoryOf(path) : 'all';
+      const category = ['video', 'audio', 'doc', 'all'].includes(data.category) ? data.category : fallbackCategory;
+      const note = String(data.note || '').trim().slice(0, 120) ||
+        (path ? '孩子分享了一个内容，点开直接看' : '孩子刚放了新内容，打开就能看');
+      const title = String(data.title || '').trim().slice(0, 60) ||
+        (path ? path.split('/').pop() : '孩子放了新内容');
       const notice = {
         seq,
         title,
         note,
         category,
+        path,
         count: Math.max(1, Math.min(99, Number(data.count || 1) || 1)),
         createdAt: Date.now()
       };

@@ -107,8 +107,9 @@ object OAuth {
         }
     }
 
-    private fun postToTokenService(body: JSONObject): TokenResult {
-        val j = postRaw(body)
+    private fun postToTokenService(body: JSONObject): TokenResult = parseTokenResult(postRaw(body))
+
+    private fun parseTokenResult(j: JSONObject): TokenResult {
         if (j.optBoolean("ok") == false || j.has("error")) {
             val raw = j.optString("error_description", j.optString("error", ""))
             val msg = when {
@@ -150,12 +151,18 @@ object OAuth {
         Store.clearDirCache()
     }
 
-    /** 自动刷新；失败时返回 null，由上层引导重新授权 */
+    /** 新设备冷启动：本地无凭证时从云端取已授权凭证，爸妈无需再登录百度 */
+    fun bootstrapFromCloud(): TokenResult? {
+        val j = postRaw(JSONObject().apply { put("action", "ensure") })
+        if (j.optBoolean("ok") == false || j.optBoolean("pending", false)) return null
+        return parseTokenResult(j)
+    }
+
+    /** 统一由云端续期并回写 latest，避免多台设备各自刷新导致 refresh_token 互踢 */
     fun ensureToken(): String? {
         if (Store.isTokenValid()) return Store.accessToken
-        val rt = Store.refreshToken ?: return null
         return try {
-            val r = refresh()
+            val r = bootstrapFromCloud() ?: return null
             apply(r)
             r.accessToken
         } catch (_: Exception) {

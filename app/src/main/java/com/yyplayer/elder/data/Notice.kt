@@ -3,11 +3,15 @@ package com.yyplayer.elder.data
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.yyplayer.elder.MainActivity
 import com.yyplayer.elder.R
 import com.yyplayer.elder.oauth.OAuth
 import org.json.JSONObject
@@ -23,7 +27,8 @@ object Notice {
         val note: String,
         val category: String,
         val count: Int,
-        val createdAt: Long
+        val createdAt: Long,
+        val path: String = ""
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -83,7 +88,8 @@ object Notice {
                             note = n.optString("note", ""),
                             category = n.optString("category", "all").ifBlank { "all" },
                             count = n.optInt("count", 1),
-                            createdAt = n.optLong("createdAt", 0L)
+                            createdAt = n.optLong("createdAt", 0L),
+                            path = n.optString("path", "")
                         )
                     }
                 } else null
@@ -102,6 +108,11 @@ object Notice {
 
     /** 子女侧：上传完点一下，立刻告诉爸妈 */
     fun pushAsync(note: String, category: String = "all", onResult: (Boolean, String) -> Unit) {
+        pushAsync(note, category, "", onResult)
+    }
+
+    /** 子女侧：把指定内容发给爸妈，点开提醒直接定位播放/阅读 */
+    fun pushAsync(note: String, category: String, path: String, onResult: (Boolean, String) -> Unit) {
         Thread {
             var ok = false
             var message = "没有送达，请稍后再试"
@@ -110,10 +121,11 @@ object Notice {
                     put("action", "notice_push")
                     put("note", note)
                     put("category", category)
+                    if (path.isNotBlank()) put("path", path)
                 }
                 val j = OAuth.postRaw(body)
                 ok = j.optBoolean("ok", false)
-                message = if (ok) "已经告诉爸妈了，他们打开「咱家看」就能看到" else
+                message = if (ok) "已经发给爸妈了，他们点开提醒就能直接看" else
                     j.optString("error_description", message)
             } catch (_: Exception) { }
             main.post { onResult(ok, message) }
@@ -128,10 +140,19 @@ object Notice {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val text = if (item.note.isNotBlank()) item.note else item.title
+            val open = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (item.path.isNotBlank()) {
+                    data = Uri.parse("zanjiakan://share?path=" + Uri.encode(item.path))
+                }
+            }
+            val pi = PendingIntent.getActivity(ctx, 20261228, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val n = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_bell)
                 .setContentTitle("咱家看 · ${item.title}")
                 .setContentText(text)
+                .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
             nm.notify(20261228, n)

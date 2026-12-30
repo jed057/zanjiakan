@@ -9,6 +9,8 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.yyplayer.elder.data.BaiduFile
+import com.yyplayer.elder.data.Catalog
+import com.yyplayer.elder.data.FileKind
 import com.yyplayer.elder.data.Notice
 import com.yyplayer.elder.data.Store
 import com.yyplayer.elder.data.friendlyMessage
@@ -35,6 +37,7 @@ class MainActivity : Activity(), Navigator {
     private var isTv = false
     private var pageTag = ""
     private var lastNav: () -> Unit = {}
+    private var pendingDeepLinkPath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,8 +64,25 @@ class MainActivity : Activity(), Navigator {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
         }
 
-        handleIntent(intent)
-        if (Store.accessToken.isNullOrBlank()) showOAuth() else showHome()
+        captureDeepLink(intent)
+        if (!Store.accessToken.isNullOrBlank()) {
+            showHome()
+            consumeDeepLink()
+        } else {
+            // 新设备首次安装：直接从云端同步已授权凭证，爸妈与子女都不必重复登录百度
+            val dlg = ThemeUi.busyDialog(this, "正在连接网盘，请稍候…")
+            Thread {
+                val r = try { OAuth.bootstrapFromCloud() } catch (_: Exception) { null }
+                runOnUiThread {
+                    dlg.dismiss()
+                    if (r != null) {
+                        OAuth.apply(r)
+                        showHome()
+                        consumeDeepLink()
+                    } else showOAuth()
+                }
+            }.start()
+        }
     }
 
     override fun onResume() {
@@ -81,15 +101,37 @@ class MainActivity : Activity(), Navigator {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        captureDeepLink(intent)
+        if (!Store.accessToken.isNullOrBlank()) consumeDeepLink()
     }
 
-    private fun handleIntent(intent: android.content.Intent?) {
-        val code = OAuth.extractCode(intent?.data) ?: return
-        runBusy("正在连接网盘，请稍候…") {
-            OAuth.apply(OAuth.exchangeCode(code))
+    /** 支持从系统通知或分享链接直达某个内容：仅接受授权目录内的路径 */
+    private fun captureDeepLink(intent: android.content.Intent?) {
+        val uri = intent?.data ?: return
+        val path = uri.getQueryParameter("path")
+            ?: if (uri.scheme == "zanjiakan") uri.path?.trimStart('/')?.let { "/$it" } else null
+        if (!path.isNullOrBlank()) pendingDeepLinkPath = path
+    }
+
+    private fun consumeDeepLink() {
+        val path = pendingDeepLinkPath ?: return
+        pendingDeepLinkPath = null
+        if (Store.accessToken.isNullOrBlank()) return
+        if (!Store.visibleRoots.any { path == it || path.startsWith(it + "/") }) {
+            ThemeUi.message(this, "这个内容不在已授权目录里")
+            return
         }
-        showHome()
+        val name = path.substringAfterLast('/')
+        val entry = Catalog.load().firstOrNull { it.path == path }
+        val file = BaiduFile(
+            entry?.fsId ?: Store.getFsId(path), path, name,
+            entry?.size ?: 0L, false, 0, entry?.mtime ?: 0L, entry?.contentDate ?: 0L
+        )
+        when (file.kind) {
+            FileKind.DOCUMENT, FileKind.LEGACY_DOC -> showDoc(file)
+            FileKind.VIDEO, FileKind.AUDIO -> showPlayer(file)
+            else -> ThemeUi.message(this, "这个内容暂时打不开")
+        }
     }
 
     private fun replace(view: View) {

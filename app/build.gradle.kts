@@ -13,8 +13,8 @@ android {
         applicationId = "com.yyplayer.elder"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
 
         // 公开凭证：AppKey 可进 APK；SecretKey 绝不进 APK，只存云函数环境变量
         buildConfigField("String", "BAIDU_APP_ID", "\"125142362\"")
