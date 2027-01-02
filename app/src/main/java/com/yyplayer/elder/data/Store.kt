@@ -96,7 +96,18 @@ object Store {
 
     // ---- 缓存（减少 API 调用，应对未审核应用 10 次/小时） ----
     fun getDirCache(path: String): String? = get("dir_cache:$path")
-    fun putDirCache(path: String, json: String) = put("dir_cache:$path", json)
+    fun putDirCache(path: String, json: String) {
+        sp.edit()
+            .putString("dir_cache:$path", json)
+            .putLong("dir_cache_at:$path", System.currentTimeMillis())
+            .apply()
+    }
+
+    /** 目录缓存距今多久（毫秒）；旧版本写入的无时间戳缓存视为已过期 */
+    fun dirCacheAgeMs(path: String): Long {
+        val at = sp.getLong("dir_cache_at:$path", 0L)
+        return if (at <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - at).coerceAtLeast(0L)
+    }
     fun allDirCaches(): Map<String, String> = sp.all
         .filter { it.key.startsWith("dir_cache:") && it.value is String }
         .mapKeys { it.key.removePrefix("dir_cache:") }
@@ -110,7 +121,7 @@ object Store {
         get() = sp.getLong("catalog_updated_at", 0L)
         set(v) = sp.edit().putLong("catalog_updated_at", v).apply()
     fun clearDirCache() {
-        val keys = sp.all.keys.filter { it.startsWith("dir_cache:") }
+        val keys = sp.all.keys.filter { it.startsWith("dir_cache:") || it.startsWith("dir_cache_at:") }
         val ed = sp.edit()
         keys.forEach { ed.remove(it) }
         ed.apply()

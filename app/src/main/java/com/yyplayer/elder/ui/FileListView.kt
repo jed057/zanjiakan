@@ -24,6 +24,11 @@ class FileListView(
 ) {
     private enum class SortBy { NAME, DATE }
 
+    private companion object {
+        /** 同目录缓存超过这个时长，再进入时自动后台刷新一次（保护百度接口配额） */
+        const val DIR_FRESH_MS = 45_000L
+    }
+
     private val box = ThemeUi.pageContent(ctx)
     private val ui = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
@@ -221,33 +226,36 @@ class FileListView(
         backBtn.text = if (parentDir() != null) "← 返回上一级" else "← 返回文件夹列表"
         backBtn.contentDescription = backBtn.text
         val gen = ++generation
+        val forced = forceRefresh
+        forceRefresh = false
 
-        // 有本地缓存时同帧渲染，不弹加载态、不闪屏
-        if (!forceRefresh && Store.getDirCache(dir) != null) {
-            try {
-                cachedFiles = BaiduApi.listDir(dir, "", false)
-                forceRefresh = false
-                renderRows()
-                return
-            } catch (_: Exception) {
-                // 缓存损坏时走正常网络加载
-            }
+        // 有缓存先同帧渲染（不闪屏），随后后台静默拉最新列表；缓存过期或点「刷新列表」时必拉
+        val cached = runCatching {
+            Store.getDirCache(dir)?.let { BaiduApi.listDir(dir, "", false) }
+        }.getOrNull()
+        if (cached != null) {
+            cachedFiles = cached
+            renderRows()
+            if (!forced && Store.dirCacheAgeMs(dir) < DIR_FRESH_MS) return
+        } else {
+            renderPlaceholder("正在打开这个文件夹…")
         }
 
-        renderPlaceholder("正在打开这个文件夹…")
         executor.execute {
             val result = runCatching {
-                val files = BaiduApi.listDir(dir, OAuthSafeToken.get(), forceRefresh)
-                forceRefresh = false
-                files
+                BaiduApi.listDir(dir, OAuthSafeToken.get(), true)
             }
             ui.post {
                 if (gen != generation || ctx !is android.app.Activity || ctx.isFinishing) return@post
                 result.onSuccess { files ->
+                    val changed = files != cachedFiles
                     cachedFiles = files
-                    renderRows()
+                    // 列表没变就不重绘，避免打断正看着列表的爸妈
+                    if (changed) renderRows()
+                    else if (forced) ThemeUi.message(ctx, "已经是最新的了")
                 }.onFailure { t ->
-                    renderPlaceholder(friendlyMessage(t), retry = true)
+                    if (cached == null) renderPlaceholder(friendlyMessage(t), retry = true)
+                    else if (forced) ThemeUi.message(ctx, "没刷新成功，先看着上次的内容")
                 }
             }
         }
@@ -298,6 +306,8 @@ class FileListView(
     }
 
     private fun renderRows() {
+        // 记住刷新前焦点所在的条目，后台刷新回来后尽量把焦点留在同一项上
+        val keepTag = rowsSlot.findFocus()?.tag as? String
         parkFocusInContent()
         rowsSlot.removeAllViews()
         val ctx = box.context
@@ -319,7 +329,7 @@ class FileListView(
                     if (idx == 0) tag = "primary_focus"
                 })
             }
-            requestContentFocus()
+            requestContentFocus(keepTag)
             return
         }
 
@@ -327,7 +337,7 @@ class FileListView(
         if (files.isEmpty()) {
             rowsSlot.addView(ThemeUi.info(ctx, "这个文件夹里还没有${titleText().removePrefix("看")}"))
             rowsSlot.addView(ThemeUi.info(ctx, "可以让子女把文件放进这个文件夹，再点「刷新列表」"))
-            requestContentFocus()
+            requestContentFocus(keepTag)
             return
         }
 
@@ -371,15 +381,18 @@ class FileListView(
                     nav.showPlayer(f)
                 }
             }, badgeColor).apply {
-                if (idx == 0) tag = "primary_focus"
+                tag = if (idx == 0) "primary_focus" else "row:${f.path}"
             })
         }
-        requestContentFocus()
+        requestContentFocus(keepTag)
     }
 
-    private fun requestContentFocus() {
+    private fun requestContentFocus(keepTag: String? = null) {
         box.post {
-            val target = rowsSlot.findViewWithTag<View>("primary_focus")
+            val preferred = keepTag?.takeIf { it.startsWith("row:") }
+                ?.let { rowsSlot.findViewWithTag<View>(it) }
+            val target = preferred
+                ?: rowsSlot.findViewWithTag<View>("primary_focus")
                 ?: ThemeUi.firstFocusable(rowsSlot)
                 ?: ThemeUi.firstFocusable(dirBar)
                 ?: ThemeUi.firstFocusable(sortOrderGroup)

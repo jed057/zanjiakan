@@ -330,32 +330,69 @@ class DocumentView(
         }
     }
 
+    /**
+     * 轻量提取 DOCX 正文文字。
+     * 关键：必须开启 XML 命名空间处理，否则 w:p / w:t 会带着 "w:" 前缀返回，
+     * 按 "p" 匹配永远失败，整篇文档会被当成空文档。
+     */
     private fun extractDocxText(zipFile: File): String {
+        val wordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         val sb = StringBuilder()
-        ZipInputStream(zipFile.inputStream()).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (entry.name == "word/document.xml") {
-                    val factory = XmlPullParserFactory.newInstance()
-                    val parser = factory.newPullParser()
-                    parser.setInput(zis, "UTF-8")
-                    var event = parser.eventType
-                    var inParagraph = false
-                    while (event != XmlPullParser.END_DOCUMENT) {
-                        if (event == XmlPullParser.START_TAG && parser.name == "p") inParagraph = true
-                        if (event == XmlPullParser.TEXT && inParagraph) sb.append(parser.text)
-                        if (event == XmlPullParser.END_TAG && parser.name == "p") {
-                            if (sb.isNotEmpty()) sb.append("\n\n")
-                            inParagraph = false
+        try {
+            ZipInputStream(zipFile.inputStream()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (entry.name == "word/document.xml") {
+                        val factory = XmlPullParserFactory.newInstance()
+                        factory.isNamespaceAware = true
+                        val parser = factory.newPullParser()
+                        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                        parser.setInput(zis, "UTF-8")
+                        var event = parser.eventType
+                        var inParagraph = false
+                        var inRun = false
+                        var inText = false
+                        while (event != XmlPullParser.END_DOCUMENT) {
+                            val isTag = event == XmlPullParser.START_TAG || event == XmlPullParser.END_TAG
+                            val isWord = isTag && (parser.namespace == null || parser.namespace == wordNs)
+                            when (event) {
+                                XmlPullParser.START_TAG -> if (isWord) {
+                                    when (parser.name) {
+                                        "p" -> { inParagraph = true; inRun = false; inText = false }
+                                        "r" -> if (inParagraph) inRun = true
+                                        "t" -> if (inParagraph) inText = true
+                                        // 只在正文 run 里处理制表符与换行，忽略段落属性 pPr 里的制表位定义
+                                        "tab" -> if (inParagraph && inRun) sb.append('\t')
+                                        "br", "cr" -> if (inParagraph && inRun) sb.append('\n')
+                                    }
+                                }
+                                XmlPullParser.TEXT -> if (inParagraph && inText) sb.append(parser.text)
+                                XmlPullParser.END_TAG -> if (isWord) {
+                                    when (parser.name) {
+                                        "t" -> inText = false
+                                        "r" -> inRun = false
+                                        "p" -> {
+                                            if (inParagraph && sb.isNotEmpty() && !sb.endsWith("\n")) sb.append("\n\n")
+                                            inParagraph = false
+                                            inRun = false
+                                            inText = false
+                                        }
+                                    }
+                                }
+                            }
+                            event = parser.next()
                         }
-                        event = parser.next()
+                        break
                     }
-                    break
+                    entry = zis.nextEntry
                 }
-                entry = zis.nextEntry
             }
+        } catch (e: Exception) {
+            Log.e("YYPlayer", "docx parse failed", e)
+            throw IllegalStateException("【这份 Word 文档打不开，可以让子女另存为 PDF 再看】")
         }
-        return sb.toString().ifBlank { "这份文档里没有可显示的文字。" }
+        val text = sb.toString().trim('\n', '\r', ' ', '\t')
+        return text.ifBlank { "这份文档里没有可显示的文字。" }
     }
 
     private fun overlayBackground(): GradientDrawable = GradientDrawable().apply {

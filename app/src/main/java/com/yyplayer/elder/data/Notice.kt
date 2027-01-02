@@ -33,8 +33,10 @@ object Notice {
 
     private val main = Handler(Looper.getMainLooper())
     private var lastCheckAt = 0L
+    private var lastScanTriggerAt = 0L
     private const val CHANNEL = "zjkan_new_content"
     private const val CHECK_INTERVAL = 5 * 60 * 1000L
+    private const val SCAN_TRIGGER_INTERVAL = 2 * 60 * 1000L
 
     fun initChannel(ctx: Context) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -60,7 +62,15 @@ object Notice {
         val now = System.currentTimeMillis()
         if (!force && now - lastCheckAt < CHECK_INTERVAL) return
         lastCheckAt = now
+        // 打开/回到 App 时让云端立即扫一次授权目录（云端自带 45 分钟节流，不会超百度配额）
+        val triggerScan = force && now - lastScanTriggerAt >= SCAN_TRIGGER_INTERVAL
+        if (triggerScan) lastScanTriggerAt = now
         Thread {
+            if (triggerScan) {
+                try {
+                    OAuth.postRaw(JSONObject().apply { put("action", "scan") })
+                } catch (_: Exception) { }
+            }
             var catalogChanged = false
             val item: Item? = try {
                 val body = JSONObject().apply {
